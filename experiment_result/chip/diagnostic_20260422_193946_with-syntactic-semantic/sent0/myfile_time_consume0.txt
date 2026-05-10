@@ -1,0 +1,5 @@
+Total time: 96.58755159378052
+Syntactic time: 11.24967908859253
+Semantic time: 0
+Syntactic check iteration: 2
+Semantic check iteration: 0

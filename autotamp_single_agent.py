@@ -2,13 +2,14 @@ from env_and_optimize_single_agent import NL2action
 from openai_func import *
 import random
 import os
+from pathlib import Path
 
 # pre-define five parameters
 syntactic_correct_loop = True # for syntactic check loop
 semantic_correct_loop = True # for semantic check loop
 domain = 'chip' # 'HouseWorld' or 'chip'
-experiment_result_dir = 'path-to-the-code-directory/experiment_result' # the directory of experiment_result
-model_name = 'gpt-4' # 'gpt-3' or 'gpt-4'
+experiment_result_dir = str(Path(__file__).resolve().parent / 'experiment_result') # the directory of experiment_result
+model_name = 'gpt-5.4' # chat model id, e.g. gpt-5.4
 
 
 if domain == 'chip':

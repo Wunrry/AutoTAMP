@@ -5,159 +5,193 @@ import copy
 import ast
 import re
 import math
+import os
+import time
 
-openai_api_key_name = 'sk-...'  # Register at https://beta.openai.com/ to get your API key
+try:
+    from local_api_config import API_BASE_URL as LOCAL_API_BASE_URL, API_KEY as LOCAL_API_KEY
+except Exception:
+    LOCAL_API_KEY = ''
+    LOCAL_API_BASE_URL = ''
+
+openai_api_key_name = (
+    str(LOCAL_API_KEY).strip()
+    or os.environ.get('AUTOTAMP_OPENAI_API_KEY', '').strip()
+    or os.environ.get('OPENAI_API_KEY', '').strip()
+)
+
+openai_api_base_url = (
+    str(LOCAL_API_BASE_URL).strip()
+    or os.environ.get('AUTOTAMP_OPENAI_BASE_URL', '').strip()
+    or os.environ.get('OPENAI_API_BASE', '').strip()
+    or os.environ.get('OPENAI_BASE_URL', '').strip()
+    or 'https://api.openai.com/v1'
+).rstrip('/')
+
+DEFAULT_CHAT_MODEL = 'gpt-5.4'
+OPENAI_MAX_RETRIES = int(os.environ.get('AUTOTAMP_OPENAI_MAX_RETRIES', '5'))
+OPENAI_RETRY_BASE_SECONDS = float(os.environ.get('AUTOTAMP_OPENAI_RETRY_BASE_SECONDS', '2.0'))
+OPENAI_REQUEST_TIMEOUT_SECONDS = float(os.environ.get('AUTOTAMP_OPENAI_REQUEST_TIMEOUT_SECONDS', '120'))
+
+RETRIABLE_OPENAI_ERRORS = tuple(
+    err_type for err_type in (
+        getattr(openai.error, 'RateLimitError', None),
+        getattr(openai.error, 'ServiceUnavailableError', None),
+        getattr(openai.error, 'Timeout', None),
+        getattr(openai.error, 'APIConnectionError', None),
+        getattr(openai.error, 'APIError', None),
+        getattr(openai.error, 'TryAgain', None),
+    ) if err_type is not None
+)
+
+
+def normalize_model_name(model_name):
+    if model_name in (None, '', 'gpt-4'):
+        return DEFAULT_CHAT_MODEL
+    if model_name == 'gpt-3':
+        return 'text-davinci-003'
+    return model_name
+
+
+def is_legacy_completion_model(model_name):
+    return normalize_model_name(model_name) == 'text-davinci-003'
+
+
+def configure_openai_client():
+    if not openai_api_key_name:
+        raise RuntimeError(
+            'OpenAI API key is not configured. Set local_api_config.py or OPENAI_API_KEY.'
+        )
+    openai.api_key = openai_api_key_name
+    openai.api_base = openai_api_base_url
+
+
+def call_with_retry(openai_callable, **kwargs):
+    last_exception = None
+    for attempt_index in range(OPENAI_MAX_RETRIES):
+        try:
+            return openai_callable(
+                request_timeout=OPENAI_REQUEST_TIMEOUT_SECONDS,
+                **kwargs,
+            )
+        except RETRIABLE_OPENAI_ERRORS as exc:
+            last_exception = exc
+            if attempt_index == OPENAI_MAX_RETRIES - 1:
+                raise
+
+            sleep_seconds = OPENAI_RETRY_BASE_SECONDS * (2 ** attempt_index)
+            print(
+                f"OpenAI retry {attempt_index + 1}/{OPENAI_MAX_RETRIES} after {type(exc).__name__}; "
+                f"sleeping {sleep_seconds:.1f}s"
+            )
+            time.sleep(sleep_seconds)
+
+    if last_exception is not None:
+        raise last_exception
+    raise RuntimeError('OpenAI call failed without raising an exception.')
+
+
+def chat_completion(model_name, messages):
+    configure_openai_client()
+    return call_with_retry(
+        openai.ChatCompletion.create,
+        model=model_name,
+        messages=messages,
+    )
+
+
+def text_completion(model_name, prompt):
+    configure_openai_client()
+    return call_with_retry(
+        openai.Completion.create,
+        model=model_name,
+        prompt=prompt,
+        temperature=0.0,
+        max_tokens=256,
+        top_p=1,
+        frequency_penalty=0,
+        presence_penalty=0,
+    )
 
 def GPT_response_GPT_3(original_sent):
-    openai.api_key = openai_api_key_name
-    response = openai.Completion.create(
-      model="text-davinci-003",
-      prompt=original_sent,
-      temperature=0.0,
-      max_tokens=256,
-      top_p=1,
-      frequency_penalty=0,
-      presence_penalty=0
-    )
+    response = text_completion("text-davinci-003", original_sent)
     return response['choices'][0]['text'][1:]
 
 
-def GPT_response_first_round(user_prompt_1, model_name_NL2TL = 'gpt-4'):
-  if model_name_NL2TL == 'gpt-4':
-    openai.api_key = openai_api_key_name
-    try:
-      result = openai.ChatCompletion.create(
-        model=model_name_NL2TL,
-        messages=[
-              {"role": "system", "content": "You are a helpful assistant."},
-              {"role": "user", "content": user_prompt_1}
-          ]
-      )
-    except:
-      result = openai.ChatCompletion.create(
-        model=model_name_NL2TL,
-        messages=[
-              {"role": "system", "content": "You are a helpful assistant."},
-              {"role": "user", "content": user_prompt_1}
-          ]
-      )
+def GPT_response_first_round(user_prompt_1, model_name_NL2TL = DEFAULT_CHAT_MODEL):
+  model_name = normalize_model_name(model_name_NL2TL)
+  if not is_legacy_completion_model(model_name):
+    result = chat_completion(
+      model_name,
+      [
+            {"role": "system", "content": "You are a helpful assistant."},
+            {"role": "user", "content": user_prompt_1}
+        ],
+    )
     return result.choices[0]['message']['content']
-  elif model_name_NL2TL == 'gpt-3':
-    openai.api_key = openai_api_key_name
-    response = openai.Completion.create(
-      model="text-davinci-003",
-      prompt=user_prompt_1,
-      temperature=0.0,
-      max_tokens=256,
-      top_p=1,
-      frequency_penalty=0,
-      presence_penalty=0
-    )
+  elif is_legacy_completion_model(model_name):
+    response = text_completion(model_name, user_prompt_1)
     return response['choices'][0]['text'][1:]
 
-def GPT_response_second_round(user_prompt_1, assistent_feed, user_prompt_2, model_name_NL2TL = 'gpt-4'):
-  if model_name_NL2TL == 'gpt-4':
-    openai.api_key = openai_api_key_name
-    try:
-      result = openai.ChatCompletion.create(
-        model=model_name_NL2TL,
-        messages=[
-              {"role": "system", "content": "You are a helpful assistant."},
-              {"role": "user", "content": user_prompt_1},
-              {"role": "assistant", "content": assistent_feed},
-              {"role": "user", "content": user_prompt_2}
-          ]
-      )
-    except:
-      result = openai.ChatCompletion.create(
-        model=model_name_NL2TL,
-        messages=[
-              {"role": "system", "content": "You are a helpful assistant."},
-              {"role": "user", "content": user_prompt_1},
-              {"role": "assistant", "content": assistent_feed},
-              {"role": "user", "content": user_prompt_2}
-          ]
-      )
+def GPT_response_second_round(user_prompt_1, assistent_feed, user_prompt_2, model_name_NL2TL = DEFAULT_CHAT_MODEL):
+  model_name = normalize_model_name(model_name_NL2TL)
+  if not is_legacy_completion_model(model_name):
+    result = chat_completion(
+      model_name,
+      [
+            {"role": "system", "content": "You are a helpful assistant."},
+            {"role": "user", "content": user_prompt_1},
+            {"role": "assistant", "content": assistent_feed},
+            {"role": "user", "content": user_prompt_2}
+        ],
+    )
     return result.choices[0]['message']['content']
 
-  elif model_name_NL2TL == 'gpt-3':
-    openai.api_key = openai_api_key_name
-    response = openai.Completion.create(
-      model="text-davinci-003",
-      prompt=user_prompt_1 + '\nGPT-3 response:\n' + assistent_feed + '\nHuman feedback:\n' + user_prompt_2,
-      temperature=0.0,
-      max_tokens=256,
-      top_p=1,
-      frequency_penalty=0,
-      presence_penalty=0
+  elif is_legacy_completion_model(model_name):
+    response = text_completion(
+      model_name,
+      user_prompt_1 + '\nGPT-3 response:\n' + assistent_feed + '\nHuman feedback:\n' + user_prompt_2,
     )
     return response['choices'][0]['text'][1:]
 
 
-def GPT_NL2TL(lifted_NL, model_name_NL2TL = 'gpt-4'):
+def GPT_NL2TL(lifted_NL, model_name_NL2TL = DEFAULT_CHAT_MODEL):
   NL2TL_prompt="Try to transform the following natural languages into signal temporal logics, the operators in the signal temporal logic are: negation, imply, and, equal, until, globally, finally, or . The time specification are integers larger or equal to 0, and use 'infinite' as the endless time.\nThe examples are as following:\nnatural language: If ( prop_2 ) is equivalent to ( prop_3 ) and also ( prop_4 ) , then the above scenario is equivalent to ( prop_1 ) .\nSTL: ( ( ( prop_2 equal prop_3 ) and prop_4 ) equal prop_1 )\n\nnatural language: For each time instant in the coming 145 to 584 time units either ( prop_1 ) or ( prop_2 ) should be detected , or else ( prop_3 ) .\nSTL: ( ( globally [145,584] ( prop_1 or prop_2 ) ) or prop_3 )\n\nnatural language: It is required that at a certain point within the next 317 to 767 time units the scenario in which ( prop_3 ) is equivalent to the scenario in which ( prop_2 ) happens , and only then ( prop_1 ) .\nSTL: ( ( finally [317,767] ( prop_3 equal prop_2 ) ) imply prop_1 )\n\nnatural language: In case that at some point ( prop_4 ) or ( prop_2 ) or ( prop_3 ) is detected and continued until then at some other point ( prop_1 ) should be detected as well .\nSTL: ( ( ( prop_4 or prop_2 ) or prop_3 ) until prop_1 )\n\nnatural language: ( prop_2 ) should happen and hold until at a certain time point during the 417 to 741 time units the scenario that ( prop_3 ) should happen then ( prop_1 ) , or else ( prop_4 ) .\nSTL: ( ( ( prop_2 until [417,741] prop_3 ) imply prop_1 ) or prop_4 )\n\nnatural language: For each time instant in the next 184 to 440 time units if it is not the case that ( prop_1 ) or ( prop_3 ) then ( prop_2 ) .\nSTL: ( ( globally [184,440] ( negation ( prop_1 or prop_3 ) ) ) imply prop_2 )\n\nnatural language: In case that ( prop_3 ) continues to happen until at some point during the first 391 to 525 time units that ( prop_2 ) happens , as well as ( prop_1 ) , and ( prop_4 ) then .\nSTL: ( ( ( prop_3 until [391,525] prop_2 ) and prop_1 ) and prop_4 )\n\nnatural language: If finally that ( prop_1 ) is not detected then ( prop_2 ) , then ( prop_3 ) .\nSTL: ( ( ( finally ( negation prop_1 ) ) imply prop_2 ) imply prop_3 )\n\nnatural language: It is not the case that ( prop_1 ) if and only if ( prop_2 ) is true , the above scenario will hold until ( prop_3 ) will be detected at some time point during the next 394 to 530 time units .\nSTL: ( ( negation ( prop_1 equal prop_2 ) ) until [394,530] prop_3 )\n\nnatural language:  If at some point ( prop_1 ) or ( prop_3 ) then ( prop_4 ) happens and this scenario will hold until at some other point during the 193 to 266 time units ( prop_2 ) is detected .\nSTL: ( ( ( prop_1 or prop_3 ) imply prop_4 ) until [193,266] prop_2 )\n\nnatural language:  It is not the case that ( prop_1 ) happens and continues to happen until at some point during the 77 to 432 time units ( prop_2 ) is detected , and ( prop_3 ) .\nSTL: ( ( negation ( prop_1 until [77,432] prop_2 ) ) and prop_3 )\n\nnatural language: ( prop_3 ) happens until a time in the next 5 to 12 units that ( prop_4 ) does not happen .\nSTL: ( prop_3 until [5,12] ( negation prop_4 ) )\n\nnatural language: The time that ( prop_3 ) happens is when ( prop_1 ) happens , and vice versa .\nSTL: ( prop_3 equal prop_1 )\n\nnatural language: It is required that both ( prop_2 ) and ( prop_4 ) happen at the same time, or else ( prop_3 ) happens and continues until ( prop_1 ) happens.\nSTL:  ( ( prop_2 and prop_4 ) or ( prop_3 until prop_1 ) )\n\nnatural language: ( prop_3 ) happens and continues until at some point during the 500 to 903 time units ( prop_1 ) happens , and in the same time ( prop_2 ) does not happen .\nSTL:  ( ( prop_3 until [500,903] prop_1 ) and ( negation prop_2 ) )\n\nnatural language: For each time instant in the next 107 to 513 time units ( prop_1 ) is true , or else ( prop_3 ) happens and ( prop_2 ) happens at the same time.\nSTL:  ( ( globally [107,513] prop_1 ) or ( prop_3 and prop_2 ) )\n\nnatural language: ( prop_1 ) or ( prop_2 ) happens and continues until at some point during the 142 to 365 time units ( prop_4 ) happens and ( prop_3 ) happens at the same time .\nSTL:  ( ( prop_1 or prop_2 ) until [142,365] ( prop_4 and prop_3 ) )\n\nnatural language: It is always the case that everytime when ( prop_1 ) and ( prop_2 ) then all of the following conditions hold : for each time point during the subsequent 4 to 47 time units ( prop_3 ) .\nSTL:  globally ( ( prop_1 and prop_2 ) imply ( globally [4,47] prop_3 ) )\n\nnatural language: at some time ( prop_1 ) and when possible ( prop_2 )\nSTL:  finally ( prop_1 and finally prop_2 )\n\nnatural language: at some time ( prop_1 ) and never ( prop_2 )\nSTL:  ( finally prop_1 ) and ( globally ( negation prop_2 ) )\n\nnatural language: when possible ( prop_1 ) and at some time ( prop_2 )\nSTL:  finally ( prop_1 and ( finally prop_2 ) )\n\nnatural language: never ( prop_1 ) or whenever ( prop_2 )\nSTL:  ( globally ( ( negation prop_1 ) ) or ( finally prop_2 ) )\n\nnatural language: when possible ( prop_1 ) and don't ( prop_2 )\nSTL:  finally ( prop_1 and ( negation prop_2 ) )\n\nnatural language: ( prop_1 ) or at any time ( prop_2 )\nSTL:  ( prop_1 or ( finally prop_2 ) )\n\nnatural language: Globally , if ( prop_1 ) then the following condition is true : at the same time the event that ( prop_2 ) ought to be detected and ( prop_3 ) .\nSTL:  globally ( prop_1 imply ( prop_2 and prop_3 ) )\n\nnatural language: at some time ( prop_1 ) or ( prop_2 )\nSTL:  finally ( prop_1 or prop_2 )\n\nnatural language: ( prop_1 ) and at some time ( prop_2 )\nSTL:  ( prop_1 and ( finally prop_2 ) )\n\nnatural language: whenever ( prop_1 ) and at any time ( prop_2 )\nSTL:  ( ( finally prop_1 ) and ( finally prop_2 ) )\n\nnatural language: whenever ( prop_1 ) or forever ( prop_2 )\nSTL:  ( ( finally prop_1 ) or ( globally prop_2 ) )\n\nnatural language: At the random time between 0 to 30 (prop_1) for 5 seconds, and at the random time between 0 to 30 (prop_2) for 5 seconds, and at the random time between 0 to 30 (prop_3) for 5 seconds.\nSTL: ( ( ( finally [0,30] ( globally [0,5] prop_1 ) ) and ( finally [0,30] ( globally [0,5] prop_2 ) ) ) and ( finally [0,30] ( globally [0,5] prop_3 ) ) )\n\nnatural language: At sometime between 1 to 25 stay at prop_1 for five seconds and always stay away from the prop_2 and prop_3 during 0 to 30 seconds.\nSTL: ( ( finally [1,25] ( globally [0,5] prop_1 ) ) and ( globally [0,30] ( negation prop_2 and negation prop_3 ) ) )\n\nnatural language: Always (prop_1) if not (prop_2).\nSTL: ( ( negation prop_2 ) imply ( globally prop_1 ) )\n\nnatural language: Always (prop_1) only if not (prop_2).\nSTL: ( (globally prop_1 ) imply ( negation prop_2 ) )\n\nnatural language: Avoid (prop_1) until (prop_2) lasts for 20 steps.\nSTL: ( ( negation prop_1 ) until ( globally [0, 20] prop_2 ) )\n\nnatural language: Wait till (prop_1) is complete, then, (prop_2) for next 20 units.\nSTL: ( ( finally prop_1 ) imply ( globally [0, 20] prop_2 ) )\n\nnatural language: ( prop_1 ) won't happen only if ( prop_2 )\nSTL: ( ( negation prop_1 ) imply prop_2 )\n\nnatural language: only under the case of ( prop_2 ), will ( prop_1 ) not happen\nSTL: ( ( negation prop_1 ) imply prop_2 )\n\nnatural language: ( prop_1 ) always follows with ( prop_2 ).\nSTL: ( globally ( prop_1 imply ( finally prop_2 ) ) )\n\nnatural language: Maintain ( prop_1 ) until ( prop_2 ) is satisfied.\nSTL: globally ( prop_1 until prop_2 )\n\nnatural language: Go to ( prop_1 ) and always avoid both ( prop_2 ) and ( prop_3 ).\nSTL: ( ( finally prop_1 ) and globally ( ( negation prop_2 ) and ( negation prop_3 ) ) )\n\nnatural language: If ( prop_1 ) happens before ( prop_3 ) then start ( prop_2 ) and cancel ( prop_4 ) anytime within 0 to 10 timesteps.\nSTL: globally ( ( prop_1 and ( finally prop_3 ) ) imply ( prop_2 and ( finally [0,10] ( negation prop_4 ) ) ) )\n\nnatural language: For time steps between 0 and 20, until (prop_1) and (prop_2) is true, don’t start ( prop_3 ).\nSTL: ( globally [0,20] ( ( negation prop_3 ) until ( prop_1 and prop_2 ) ) )\n\nnatural language: If prop_1 and prop_2 and not prop_3 or prop_4, then prop_5 happens after 10 timesteps.\nSTL: ( ( prop_1 and prop_2 ) and ( negation ( prop_3 or prop_4 ) ) ) imply ( finally [10,infinite] prop_5 )\n\nnatural language: prop_1 for the first 5 timesteps then prop_2 thereafter.\nSTL: ( ( globally [0,5] prop_1 ) and ( globally [5,infinite] prop_2 ) )\n\nnatural language: prop_1 and prop_2 and prop_3 and prop_4 and prop_5\nSTL: ( ( ( ( prop_1 and prop_2 ) and prop_3 ) and prop_4 ) and prop_5 )\n\nnatural language: prop_1 and prop_2 and prop_3\nSTL: ( ( prop_1 and prop_2 ) and prop_3 )\n\nnatural language: "
 
-  if model_name_NL2TL == 'gpt-4':
-    openai.api_key = openai_api_key_name
-    result = openai.ChatCompletion.create(
-      model=model_name_NL2TL,
-      messages=[
+  model_name = normalize_model_name(model_name_NL2TL)
+  if not is_legacy_completion_model(model_name):
+    result = chat_completion(
+      model_name,
+      [
             {"role": "system", "content": "You are a helpful assistant."},
             {"role": "user", "content": NL2TL_prompt + lifted_NL + '\nSTL: '}
-        ]
+        ],
     )
     return result.choices[0]['message']['content']
-  elif model_name_NL2TL == 'gpt-3':
-    openai.api_key = openai_api_key_name
-    response = openai.Completion.create(
-      model="text-davinci-003",
-      prompt=NL2TL_prompt + lifted_NL + '\nSTL: ',
-      temperature=0.0,
-      max_tokens=256,
-      top_p=1,
-      frequency_penalty=0,
-      presence_penalty=0
-    )
+  elif is_legacy_completion_model(model_name):
+    response = text_completion(model_name, NL2TL_prompt + lifted_NL + '\nSTL: ')
     return response['choices'][0]['text'][1:]
 
-def GPT_NL2TL_preorder(lifted_NL, model_name_NL2TL = 'gpt-4'):
+def GPT_NL2TL_preorder(lifted_NL, model_name_NL2TL = DEFAULT_CHAT_MODEL):
   NL2TL_prompt="Try to transform the following natural languages into signal temporal logics, the operators in the signal temporal logic are: negation, imply, and, equal, until, globally, finally, or .\nThe signal temporal logics are prefix expressions. The examples are as following:\nnatural language: If ( prop_3 ) then implies ( prop_4 ), this condition should continue to happen until at some point within the next 450 to 942 time units , after that ( prop_2 ) , or ( prop_1 ) .\nSTL:  ['or', 'until [450,942]', 'imply', 'prop_3', 'prop_4', 'prop_2', 'prop_1']\n\nnatural language: The time that ( prop_3 ) happens is when ( prop_1 ) happens , and vice versa .\nSTL:  ['equal', 'prop_3', 'prop_1']\n\nnatural language: ( prop_1 ) or ( prop_2 ) happens and continues until at some point during the 142 to 365 time units ( prop_4 ) happens and ( prop_3 ) happens at the same time .\nSTL:  ['until [142,365]', 'or', 'prop_1', 'prop_2', 'and', 'prop_4', 'prop_3']\n\nnatural language: ( prop_1 ) should not happen and ( prop_2 ) should happen at the same time , and the above scenario is equivalent to the case that at some point during the 230 to 280 time units ( prop_3 ) happens .\nSTL:  ['equal', 'and', 'negation', 'prop_1', 'prop_2', 'finally [230,280]', 'prop_3']\n\nnatural language: In the following 10 time steps , the ( prop_1 ) should always happen , and in the meantime , ( prop_2 ) should happen at least once .\nSTL:  ['and', 'globally [0,10]', 'prop_1', 'finally', 'prop_2']\n\nnatural language: ( prop_1 ) should not happen if ( prop_2 ) does not happen , and ( prop_3 ) should also be true all the time .\nSTL:  ['and', 'imply', 'negation', 'prop_2', 'negation', 'prop_1', 'globally', 'prop_3']\n\nnatural language: If ( prop_1 ) and ( prop_2 ), then ( prop_3 ) until ( prop_4 ) does not happen , and ( prop_5 ) until ( prop_6 ) does not happen .\nSTL:  ['and', 'imply', 'and', 'prop_1', 'prop_2', 'until', 'prop_3', 'negation', 'prop_4', 'until', 'prop_5', 'negation', 'prop_6']\n\nnatural language: For each time instant in the next 0 to 120 units, do ( prop_1 ) if ( prop_2 ) , and if possible, ( prop_4 ) .\nSTL:  ['and', 'globally [0,120]', 'imply', 'prop_2', 'prop_1', 'prop_4']\n\nnatural language: In the next 0 to 5 time units , do the ( prop_1 ) , but in the next 3 to 4 time units , ( prop_2 ) should not happen .\nSTL:  ['and', 'globally [0,5]', 'prop_1', 'globally [3,4]', 'negation', 'prop_2']\n\nnatural language: While (prop_1) , do (prop_2) , and when (prop_3) , stop (prop_2) .\nSTL: ['and', 'imply', 'prop_1', 'prop_2', 'imply', 'prop_3', 'negation', 'prop_2']\n\nnatural language: If (prop_1) happens, then some time after the next 300 time steps (prop_2) should happen.\nSTL:  ['imply', 'prop_1', 'finally [300, infinite]', 'prop_2']\n\nnatural language: If (prop_1) happens, then for all time afterward (prop_2) holds and if, in addition, if (prop_3) occurs, then (prop_4) eventually occurs in the next 10 time units.\nSTL:  ['imply', 'prop_1', 'and', 'globally', 'prop_2', 'imply', 'prop_3', 'finally [0, 10]', 'prop_4']\n\nnatural language: If (prop_1), don't (prop_2), instead keep (prop_3) until (prop_4).\nSTL: ['imply', 'prop_1', 'and', 'negation', 'prop_2', 'until', 'prop_3', 'prop_4']\n\nnatural language: If (prop_4), then make sure any of the following happens: (prop_1), (prop_2) or (prop_3).\nSTL:  ['imply', 'prop_4', 'or', 'or', 'prop_1', 'prop_2', 'prop_3']\n\nnatural language: Always make (prop_1) happen in the next 999 time units if (prop_2) in the next 500 time instants.\nSTL:  ['imply', 'finally [0, 500]', 'prop_2', 'finally [0, 999]', 'prop_1']\n\nnatural language: If (prop_1) happens, then keep (prop_2) to be true until (prop_3) in the next 300 time units, otherwise, if (prop_4) then (prop_2) and if (prop_5) then (prop_6).\nSTL:  ['imply', 'prop_1', 'or', 'until [0, 300]', 'prop_2', 'prop_3', 'and', 'imply', 'prop_4', 'prop_2', 'imply', 'prop_5', 'prop_6']\n\nnatural language: Stay (prop_1) for 354 timesteps, and if (prop_2) happens, then first keep (prop_3) and then let (prop_4) happen at some point during 521 to 996 time steps.\nSTL: ['and', 'globally [0, 354]', 'prop_1', 'imply', 'prop_2', 'and', 'globally [0, 521]', 'prop_3', 'finally [521, 996]', 'prop_4']\n\nnatural language: Manage to achieve (prop_1) in the next 1000 time steps, and if (prop_2) happens in this process, keep (prop_3) until (prop_4) for 500 time units.\nSTL: ['and', 'finally [0, 1000]', 'prop_1', 'imply', 'prop_2', 'until [0, 500]', 'prop_3', 'prop_4']\n\nnatural language: As long as (prop_1), make sure to maintain (prop_2) .\nSTL:  ['imply', 'prop_1', 'prop_2']\n\nnatural language: Do (prop_1) until (prop_3), but once (prop_4) occurs then immediately (prop_2) .\nSTL:  ['and', 'until', 'prop_3', 'prop_1', 'imply', 'prop_4', 'prop_2']\n\nnatural language: If you do (prop_1) and observe (prop_2), then you should not do (prop_3) .\nSTL:  ['imply', 'and', 'prop_1', 'prop_2', 'negation', 'prop_3']\n\nnatural language: The time that ( prop_3 ) happens is when ( prop_1 ) happens , and vice versa .\nSTL: ['equal', 'prop_1', 'prop_2']\n\nnatural language: It is required that both ( prop_2 ) and ( prop_4 ) happen at the same time, or else ( prop_3 ) happens and continues until ( prop_1 ) happens.\nSTL:  ['or', 'and', 'prop_2', 'prop_4', 'until', 'prop_3', 'prop_1']\n\nnatural language: ( prop_3 ) happens and continues until at some point during the 500 to 903 time units ( prop_1 ) happens , and in the same time ( prop_2 ) does not happen .\nSTL:  ['and', 'until [500,903]', 'prop_3', 'prop_1', 'negation', 'prop_2']\n\nnatural language: For each time instant in the next 107 to 513 time units ( prop_1 ) is true , or else ( prop_3 ) happens and ( prop_2 ) happens at the same time.\nSTL: ['or', 'globally [107, 513]', 'prop_1', 'and', 'prop_3', 'prop_2']\n\nnatural language: ( prop_1 ) or ( prop_2 ) happens and continues until at some point during the 142 to 365 time units ( prop_4 ) happens and ( prop_3 ) happens at the same time .\nSTL:  ['until [142,365]', 'or', 'prop_1', 'prop_2', 'and', 'prop_4', 'prop_3']\n\nnatural language: It is always the case that everytime when ( prop_1 ) and ( prop_2 ) then all of the following conditions hold : for each time point during the subsequent 4 to 47 time units ( prop_3 ) .\nSTL:  ['imply', 'and', 'prop_1', 'prop_2', 'globally [4,47]', 'prop_3']\n\nnatural language: at some time ( prop_1 ) and when possible ( prop_2 )\nSTL:  ['and', 'prop_1', 'finally', 'prop_2']\n\nnatural language: at some time ( prop_1 ) and never ( prop_2 )\nSTL:  ['and', 'finally', 'prop_1', 'globally', 'negation', 'prop_2']\n\nnatural language: when possible ( prop_1 ) and at some time ( prop_2 )\nSTL:  ['finally', 'and', 'prop_1', 'finally', 'prop_2']\n\nnatural language: never ( prop_1 ) or whenever ( prop_2 )\nSTL:  ['or', 'globally', 'negation', 'prop_1', 'finally', 'prop_2']\n\nnatural language: when possible ( prop_1 ) and don't ( prop_2 )\nSTL:  ['finally', 'and', 'prop_1', 'negation', 'prop_2']\n\nnatural language: ( prop_1 ) or at any time ( prop_2 )\nSTL:  ['or', 'prop_1', 'finally', 'prop_2']\n\nnatural language: Globally , if ( prop_1 ) then the following condition is true : at the same time the event that ( prop_2 ) ought to be detected and ( prop_3 ) .\nSTL:  ['globally', 'imply', 'prop_1', 'and', 'prop_2', 'prop_3']\n\nnatural language: at some time ( prop_1 ) or ( prop_2 )\nSTL:  ['finally', 'or', 'prop_1', 'prop_2']\n\nnatural language: ( prop_1 ) and at some time ( prop_2 )\nSTL:  ['and', 'prop_1', 'finally', 'prop_2']\n\nnatural language: whenever ( prop_1 ) and at any time ( prop_2 )\nSTL:  ['and', 'finally', 'prop_1', 'finally', 'prop_2']\n\nnatural language: whenever ( prop_1 ) or forever ( prop_2 )\nSTL: ['or', 'finally', 'prop_1', 'globally', 'prop_2']\n\nnatural language: At the random time between 0 to 30 (prop_1) for 5 seconds, and at the random time between 0 to 30 (prop_2) for 5 seconds, and at the random time between 0 to 30 (prop_3) for 5 seconds.\nSTL:  ['and', 'and', 'finally [0,30]', 'globally [0,5]', 'prop_1', 'finally [0,30]', 'globally [0,5]', 'prop_2', 'finally [0,30]', 'globally [0,5]', 'prop_3']\n\nnatural language: At sometime between 1 to 25 stay at prop_1 for five seconds and always stay away from the prop_2 and prop_3 during 0 to 30 seconds.\nSTL:  ['and', 'finally [1,25]', 'globally [0,5]', 'prop_1', 'globally [0,30]', 'and', 'negation', 'prop_2', 'negation', 'prop_3']\n\nnatural language: Always (prop_1) if not (prop_2).\nSTL:  ['imply', 'negation', 'prop_2', 'globally', 'prop_1']\n\nnatural language: Always (prop_1) only if not (prop_2).\nSTL:  ['imply', 'globally', 'prop_1', 'negation', 'prop_2']\n\nnatural language: Avoid (prop_1) until (prop_2) lasts for 20 steps.\nSTL:  ['until', 'negation', 'prop_1', 'globally [0, 20]', 'prop_2']\n\nnatural language: Wait till (prop_1) is complete, then, (prop_2) for next 20 units.\nSTL:  ['imply', 'finally', 'prop_1', 'globally [0, 20]', 'prop_2']\n\nnatural language: ( prop_1 ) won't happen only if ( prop_2 )\nSTL:  ['imply', 'negation', 'prop_1', 'prop_2']\n\nnatural language: only under the case of ( prop_2 ), will ( prop_1 ) not happen\nSTL:  ['imply', 'negation', 'prop_1', 'prop_2']\n\nnatural language: ( prop_1 ) always follows with ( prop_2 ).\nSTL:  ['globally', 'imply', 'prop_1', 'finally', 'prop_2']\n\nnatural language: Maintain ( prop_1 ) until ( prop_2 ) is satisfied.\nSTL:  ['globally', 'until', 'prop_1', 'prop_2']\n\nnatural language: Go to ( prop_1 ) and always avoid both ( prop_2 ) and ( prop_3 ).\nSTL:  ['and', 'finally', 'prop_1', 'globally', 'and', 'negation', 'prop_2', 'negation', 'prop_3']\n\nnatural language: If ( prop_1 ) happens before ( prop_3 ) then start ( prop_2 ) and cancel ( prop_4 ) anytime within 0 to 10 timesteps.\nSTL:  ['globally', 'imply', 'and', 'prop_1', 'finally', 'prop_3', 'and', 'prop_2', 'finally', 'negation', 'prop_4']\n\nnatural language: For time steps between 0 and 20, until (prop_1) and (prop_2) is true, don’t start ( prop_3 ).\nSTL:  ['globally [0,20]', 'until', 'negation', 'prop_3', 'and', 'prop_1', 'prop_2']\n\nnatural language: If prop_1 and prop_2 and not prop_3 or prop_4, then prop_5 happens after 10 timesteps.\nSTL:  ['imply', 'and', 'and', 'prop_1', 'prop_2', 'negation', 'or', 'prop_3', 'prop_4', 'finally [10,infinite]', 'prop_5']\n\nnatural language: prop_1 for the first 5 timesteps then prop_2 thereafter.\nSTL:  ['and', 'globally [0,5]', 'prop_1', 'globally [5,infinite]', 'prop_2']\n\nnatural language: prop_1 and prop_2 and prop_3 and prop_4 and prop_5\nSTL:  ['and', 'and', 'and', 'and', 'prop_1', 'prop_2', 'prop_3', 'prop_4', 'prop_5']\n\nnatural language: prop_1, then prop_2 and stay there for 5 seconds, remember always prop_3.\nSTL: ['and',  'finally', 'prop_1', 'and', 'finally', 'globally [0,5]', 'prop_2', 'globally', 'prop_3']\n\nnatural language: "
 
-  if model_name_NL2TL == 'gpt-4':
-    openai.api_key = openai_api_key_name
-    try:
-      result = openai.ChatCompletion.create(
-        model=model_name_NL2TL,
-        messages=[
-              {"role": "system", "content": "You are a helpful assistant."},
-              {"role": "user", "content": NL2TL_prompt + lifted_NL + '\nSTL: '}
-          ]
-      )
-    except:
-      result = openai.ChatCompletion.create(
-        model=model_name_NL2TL,
-        messages=[
-              {"role": "system", "content": "You are a helpful assistant."},
-              {"role": "user", "content": NL2TL_prompt + lifted_NL + '\nSTL: '}
-          ]
-      )
-    return result.choices[0]['message']['content']
-  elif model_name_NL2TL == 'gpt-3':
-    openai.api_key = openai_api_key_name
-    response = openai.Completion.create(
-      model="text-davinci-003",
-      prompt=NL2TL_prompt + lifted_NL + '\nSTL: ',
-      temperature=0.0,
-      max_tokens=256,
-      top_p=1,
-      frequency_penalty=0,
-      presence_penalty=0
+  model_name = normalize_model_name(model_name_NL2TL)
+  if not is_legacy_completion_model(model_name):
+    result = chat_completion(
+      model_name,
+      [
+            {"role": "system", "content": "You are a helpful assistant."},
+            {"role": "user", "content": NL2TL_prompt + lifted_NL + '\nSTL: '}
+        ],
     )
+    return result.choices[0]['message']['content']
+  elif is_legacy_completion_model(model_name):
+    response = text_completion(model_name, NL2TL_prompt + lifted_NL + '\nSTL: ')
     return response['choices'][0]['text'][1:]
 
 def parse_string(input_string):
   # Split the string into sentence and properties part
-  parts = re.split('\s*:\s*', input_string, 1)
+  parts = re.split(r'\s*:\s*', input_string, 1)
 
   try:
     # Get the sentence part
@@ -173,7 +207,7 @@ def parse_string(input_string):
     properties = parts[1].split('\n')[1].strip()
 
   # Remove white spaces and split properties by ';'
-  property_list = re.split('\s*;\s*', properties)
+  property_list = re.split(r'\s*;\s*', properties)
 
   # Remove the last empty element if it exists
   if property_list[-1] == '':
@@ -183,7 +217,7 @@ def parse_string(input_string):
   prop_dict = {}
   for prop in property_list:
     # Split property by ':'
-    key_value = re.split('\s*:\s*', prop)
+    key_value = re.split(r'\s*:\s*', prop)
 
     # Remove the first and the last characters (which are quotes) from the key
     key = key_value[0][1:-1]
@@ -290,7 +324,7 @@ def func_syntactic_correct_loop(model_name, user_prompt_1, AP_and_lifted_NL):
   for i in range(5):
     if AP_dict_syntactic_correct_check(AP_dict) == False:
       print('\nSyntactic loop' + str(i + 1) + ':\n')
-      if model_name == 'gpt-3':
+      if is_legacy_completion_model(model_name):
         user_prompt_syntactic_correct = user_prompt_1 + '\nGPT-3 response:\n' + AP_and_lifted_NL + '\nHuman feedback: '
         for prop_tag, prop_list in AP_dict.items():
           if check_syntactic_correct(prop_list) != 'correct' and type(check_syntactic_correct(prop_list)) == int:
@@ -307,7 +341,7 @@ def func_syntactic_correct_loop(model_name, user_prompt_1, AP_and_lifted_NL):
 
         for prop_tag, prop_list in AP_dict.items():
           print(prop_tag + ': ' + str(prop_list))
-      elif model_name == 'gpt-4':
+      else:
         assistent_feed = copy.deepcopy(AP_and_lifted_NL)
         user_prompt_2 = ''
         for prop_tag, prop_list in AP_dict.items():

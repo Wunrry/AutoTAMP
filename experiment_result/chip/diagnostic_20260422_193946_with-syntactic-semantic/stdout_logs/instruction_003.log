@@ -1,0 +1,37 @@
+OpenAI retry 1/5 after RateLimitError; sleeping 2.0s
+OpenAI retry 2/5 after RateLimitError; sleeping 4.0s
+transformed sentence: prop_1 and prop_2 and globally prop_3.
+
+'prop_1' : ['and', 'and', 'and', 'enter(room20)', 'enter(room21)', 'enter(room22)', 'enter(room23)'] ; 'prop_2' : ['and', 'and', 'until', 'negation', 'enter(room1)', 'enter(room4)', 'until', 'negation', 'enter(room2)', 'enter(room5)', 'until', 'negation', 'enter(room3)', 'enter(room6)'] ; 'prop_3' : ['and', 'and', 'and', 'and', 'and', 'and', 'and', 'and', 'and', 'and', 'and', 'and', 'not_enter(room7)', 'not_enter(room8)', 'not_enter(room9)', 'not_enter(room10)', 'not_enter(room11)', 'not_enter(room12)', 'not_enter(room13)', 'not_enter(room14)', 'not_enter(room15)', 'not_enter(room16)', 'not_enter(room17)', 'not_enter(room18)', 'not_enter(room19)']
+prop_1 and prop_2 and globally prop_3.
+{'prop_1': ['and', 'and', 'and', 'enter(room20)', 'enter(room21)', 'enter(room22)', 'enter(room23)'], 'prop_2': ['and', 'and', 'until', 'negation', 'enter(room1)', 'enter(room4)', 'until', 'negation', 'enter(room2)', 'enter(room5)', 'until', 'negation', 'enter(room3)', 'enter(room6)'], 'prop_3': ['and', 'and', 'and', 'and', 'and', 'and', 'and', 'and', 'and', 'and', 'and', 'and', 'not_enter(room7)', 'not_enter(room8)', 'not_enter(room9)', 'not_enter(room10)', 'not_enter(room11)', 'not_enter(room12)', 'not_enter(room13)', 'not_enter(room14)', 'not_enter(room15)', 'not_enter(room16)', 'not_enter(room17)', 'not_enter(room18)', 'not_enter(room19)']}
+['and', 'and', 'prop_1', 'prop_2', 'globally', 'prop_3']
+OpenAI retry 1/5 after RateLimitError; sleeping 2.0s
+OpenAI retry 2/5 after RateLimitError; sleeping 4.0s
+OpenAI retry 3/5 after RateLimitError; sleeping 8.0s
+OpenAI retry 4/5 after RateLimitError; sleeping 16.0s
+Input lifted TL:  ['and', 'and', 'prop_1', 'prop_2', 'globally', 'prop_3']
+input stl for list check:  ['and', 'and', 'and', 'and', 'and', 'enter(room20)', 'enter(room21)', 'enter(room22)', 'enter(room23)', 'and', 'and', 'until', 'not_enter(room1)', 'enter(room4)', 'until', 'not_enter(room2)', 'enter(room5)', 'until', 'not_enter(room3)', 'enter(room6)', 'globally', 'and', 'and', 'and', 'and', 'and', 'and', 'and', 'and', 'and', 'and', 'and', 'and', 'not_enter(room7)', 'not_enter(room8)', 'not_enter(room9)', 'not_enter(room10)', 'not_enter(room11)', 'not_enter(room12)', 'not_enter(room13)', 'not_enter(room14)', 'not_enter(room15)', 'not_enter(room16)', 'not_enter(room17)', 'not_enter(room18)', 'not_enter(room19)']
+Input_NL:  prop_1 and prop_2 and globally prop_3.
+Output STL:  ['and', 'and', 'and', 'and', 'and', 'enter(room20)', 'enter(room21)', 'enter(room22)', 'enter(room23)', 'and', 'and', 'until', 'not_enter(room1)', 'enter(room4)', 'until', 'not_enter(room2)', 'enter(room5)', 'until', 'not_enter(room3)', 'enter(room6)', 'globally', 'and', 'and', 'and', 'and', 'and', 'and', 'and', 'and', 'and', 'and', 'and', 'and', 'not_enter(room7)', 'not_enter(room8)', 'not_enter(room9)', 'not_enter(room10)', 'not_enter(room11)', 'not_enter(room12)', 'not_enter(room13)', 'not_enter(room14)', 'not_enter(room15)', 'not_enter(room16)', 'not_enter(room17)', 'not_enter(room18)', 'not_enter(room19)']
+Finish parsing STL!
+----------------------------
+num_segs 30
+Set parameter TimeLimit to value 2000
+Set parameter IntFeasTol to value 1e-06
+Set parameter MIPGap to value 0.99
+NumBinVars: 10530
+Gurobi Optimizer version 13.0.1 build v13.0.1rc0 (linux64 - "TencentOS Server 3.2 (Final)")
+
+CPU model: AMD EPYC 7K62 48-Core Processor, instruction set [SSE2|AVX|AVX2]
+Thread count: 8 physical cores, 8 logical processors, using up to 8 threads
+
+Non-default parameters:
+TimeLimit  2000
+IntFeasTol  1e-06
+MIPGap  0.99
+
+No solution found!
+Total time:  51.195663928985596
+Syntactic check time:  35.42732262611389
+Semantic check time:  0

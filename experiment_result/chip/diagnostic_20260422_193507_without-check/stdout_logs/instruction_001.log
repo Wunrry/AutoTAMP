@@ -1,0 +1,4 @@
+OpenAI retry 1/5 after RateLimitError; sleeping 2.0s
+OpenAI retry 2/5 after RateLimitError; sleeping 4.0s
+OpenAI retry 3/5 after RateLimitError; sleeping 8.0s
+OpenAI retry 4/5 after RateLimitError; sleeping 16.0s

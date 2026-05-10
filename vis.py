@@ -3,14 +3,20 @@ import numpy as np
 from collections import namedtuple
 import time
 import pickle
-import pypoman as ppm
 import matplotlib.pyplot as plt; plt.rcdefaults()
 import matplotlib.path as mpath
 import matplotlib.lines as mlines
 import matplotlib.patches as mpatches
 from matplotlib.collections import PatchCollection
 
+try:
+    import pypoman as ppm
+except ImportError:
+    ppm = None
+
 def vis(plots, PWLs, limits=None, equal_aspect=True):
+    if ppm is None:
+        raise ImportError('pypoman is required for visualization. Install pypoman to use vis().')
     print(PWLs)
     plt.rcParams["figure.figsize"] = [6.4, 6.4]
     plt.rcParams['axes.titlesize'] = 20

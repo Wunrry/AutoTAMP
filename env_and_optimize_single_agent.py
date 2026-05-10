@@ -130,7 +130,7 @@ def test(domain, input_stl_original,  prop2block_dir, x0 = [-1., -1], goal = [1,
 
     return x0s, PWL
 
-def NL2action(index, saving_path, original_sent = 'Go to one room.', start_position = [-0.5, -1.1], end_position = [1.15, 1.15], syntactic_correct_loop = True, semantic_correct_loop = True, model_name = 'gpt-4', environment = 'env1', domain = 'chip'):
+def NL2action(index, saving_path, original_sent = 'Go to one room.', start_position = [-0.5, -1.1], end_position = [1.15, 1.15], syntactic_correct_loop = True, semantic_correct_loop = True, model_name = 'gpt-5.4', environment = 'env1', domain = 'chip'):
     time_start_total = time.time()
     time_semantic = 0
     time_total = 0
@@ -363,10 +363,7 @@ def NL2action(index, saving_path, original_sent = 'Go to one room.', start_posit
     part3 = '\nsentence: '
     user_prompt_1 = part1 + 'Input:\n' + action_list + part3 + original_sent + '\nOutput: '
     #print(user_prompt_1)
-    if model_name == 'gpt-4':
-        AP_and_lifted_NL = GPT_response_first_round(user_prompt_1, 'gpt-4')
-    elif model_name == 'gpt-3':
-        AP_and_lifted_NL = GPT_response_GPT_3(user_prompt_1)
+    AP_and_lifted_NL = GPT_response_first_round(user_prompt_1, model_name)
     print(AP_and_lifted_NL)
 
     lifted_NL, AP_dict = parse_string(AP_and_lifted_NL)
